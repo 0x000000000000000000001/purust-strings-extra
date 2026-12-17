@@ -86,6 +86,10 @@ main = do
     assert $ String.levenshtein "ASSISTANCE" "ASSISTANTS" == 2
     assert $ String.levenshtein "ALL TOGETHER" "ALTOGETHER" == 2
     assert $ String.levenshtein "IDENTICAL STRINGS" "IDENTICAL STRINGS" == 0
+    assert $ String.levenshtein "" "" == 0
+    assert $ String.levenshtein "" "abc" == 3
+    assert $ String.levenshtein "abc" "" == 3
+    assert $ String.levenshtein "café" "cafe" == 1
 
   -- Verified with: http://www.algomation.com/algorithm/sorensen-dice-string-similarity
   log "sorensenDiceCoefficient" *> do
@@ -98,6 +102,10 @@ main = do
     assert $ normalizedCoefficient "ASSISTANCE" "ASSISTANTS" == (normalize 0.7777778)
     assert $ normalizedCoefficient "ALL TOGETHER" "ALTOGETHER" == (normalize 0.8000000)
     assert $ normalizedCoefficient "IDENTICAL STRINGS" "IDENTICAL STRINGS" == (normalize 1.0000000)
+    assert $ String.sorensenDiceCoefficient "" "" == 0.0
+    assert $ String.sorensenDiceCoefficient "a" "a" == 0.0
+    assert $ String.sorensenDiceCoefficient "a" "ab" == 0.0
+    assert $ String.sorensenDiceCoefficient "café" "café" == 1.0
 
 normalize :: Number -> Int
 normalize n = Int.round (n * 100000.0)

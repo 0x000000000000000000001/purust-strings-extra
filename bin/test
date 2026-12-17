@@ -1,56 +1,63 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CLEAN=0
 for arg in "$@"; do
-  if [ "$arg" == "-c" ] || [ "$arg" == "--clean" ]; then
-    CLEAN=1
-  fi
+  case "$arg" in
+    -c|--clean) CLEAN=1 ;;
+    *) echo "Usage: bin/test [-c|--clean]" >&2; exit 2 ;;
+  esac
 done
 
-if [ "$CLEAN" == "1" ]; then
-  COMPILER_DIR="../purust"
-  echo "=== Recompiling ${COMPILER_DIR} ==="
-  SPAGO_BIN="$(cd "${COMPILER_DIR}" && pwd)/node_modules/.bin/spago"
-  if [ -n "${PURS:-}" ]; then
-    FORK_PURS="$(command -v "$PURS")"
+PURUST_BIN="${PURUST_BIN:-}"
+if [ -z "$PURUST_BIN" ]; then
+  if [ -x "../purust/bin/purust" ]; then
+    PURUST_BIN="$(cd ../purust && pwd)/bin/purust"
+  elif command -v purust >/dev/null 2>&1; then
+    PURUST_BIN="$(command -v purust)"
   else
-    FORK_BUILDS=("$(cd "${COMPILER_DIR}/.." && pwd)"/purescript/.stack-work/dist/*/*/build/purs/purs)
-    if [ "${#FORK_BUILDS[@]}" -eq 1 ] && [ -x "${FORK_BUILDS[0]}" ]; then
-      FORK_PURS="${FORK_BUILDS[0]}"
-    else
-      FORK_PURS="$(command -v purs)"
-    fi
-  fi
-  # Run Spago directly with the TAST-enabled compiler first on PATH. `npm run
-  # build` would inject ancestor `node_modules/.bin` directories, and an old
-  # PureScript at the workspace root (or the missing local fork download)
-  # would otherwise win.
-  export PATH="$(dirname "$FORK_PURS"):$(dirname "$SPAGO_BIN"):$PATH"
-  (cd "${COMPILER_DIR}" && "$SPAGO_BIN" build \
-    && "$SPAGO_BIN" bundle --module Main --platform node --outfile bin/purust.js --bundle-type app) \
-    || { echo "Compiler build failed"; exit 1; }
-fi
-
-# Remove cache for safety
-rm -rf output .spago .cache ../purust-*/output ../purust-*/.spago ../purust-*/.cache
-
-echo "=== Building project with spago ==="
-spago build || { echo "Spago build failed"; exit 1; }
-
-echo "=== Appending missing FFI stubs ==="
-# No longer append stubs globally, let's keep it here just in case? No, the stubs are for old runner.
-
-echo "=== Generating Rust code with purust ==="
-../purust/bin/purust --main Test.Main || exit 1
-
-echo "=== Compiling and running Rust test binary ==="
-if [ -d "output/purust_output" ]; then
-    cd output/purust_output
-    cargo run
-else
-    echo "No output/purust_output found."
+    echo "error: purust compiler not found (set PURUST_BIN or install purust)" >&2
     exit 1
+  fi
 fi
-echo -e "\n✅ Tests passed successfully!"
+COMPILER_DIR="$(cd "$(dirname "$PURUST_BIN")/.." && pwd)"
+
+ensure_spago_deps() {
+  if [ "$CLEAN" = 1 ]; then rm -rf .spago .cache; fi
+  if [ ! -f spago.lock ] || [ ! -d .spago ]; then
+    local shim
+    shim="$(mktemp -d "${TMPDIR:-/tmp}/purust-purs-shim.XXXXXX")"
+    printf '#!/bin/sh\necho 0.15.17\n' > "$shim/purs"
+    chmod +x "$shim/purs"
+    if [ -x "$COMPILER_DIR/node_modules/.bin/spago" ]; then
+      PATH="$shim:$PATH" "$COMPILER_DIR/node_modules/.bin/spago" fetch
+    elif command -v spago >/dev/null 2>&1; then
+      PATH="$shim:$PATH" spago fetch
+    else
+      PATH="$shim:$PATH" npx --yes spago@0.93.45 fetch
+    fi
+    rm -rf "$shim"
+  fi
+}
+
+ensure_spago_deps
+rm -rf output
+
+echo "=== Building Rust workspace with purust ==="
+"$PURUST_BIN" --spago-test --main Test.Main --dev --out output/purust_output
+
+echo "=== Compiling Rust FFI and tests ==="
+cargo build --manifest-path output/purust_output/Cargo.toml
+
+echo "=== Running Strings Extra tests ==="
+BINARY="output/purust_output/target/debug/purust_output"
+status=0
+node -e 'const { spawnSync } = require("node:child_process"); const result = spawnSync(process.argv[1], [], { stdio: "inherit", timeout: 60000 }); if (result.error) console.error(result.error.message); process.exit(result.status ?? 1);' "$BINARY" > output/actual.stdout 2> output/actual.stderr || status=$?
+cat output/actual.stdout
+if [ "$status" -ne 0 ] || [ -s output/actual.stderr ]; then
+  cat output/actual.stderr >&2
+  echo "[FAILED] Strings Extra tests exited with status $status" >&2
+  exit 1
+fi
+echo "Summary: Strings Extra tests passed."

@@ -1,57 +1,58 @@
-pub fn Data_String_Extra_levenshtein(a: String, b: String) -> i64 {
+use std::collections::HashMap;
+
+pub fn levenshtein(a: &str, b: &str) -> i64 {
     let a_chars: Vec<char> = a.chars().collect();
     let b_chars: Vec<char> = b.chars().collect();
-    
-    let mut d = vec![vec![0; b_chars.len() + 1]; a_chars.len() + 1];
-    
-    for i in 0..=a_chars.len() {
-        d[i][0] = i;
+
+    if a_chars.is_empty() {
+        return b_chars.len() as i64;
     }
-    for j in 0..=b_chars.len() {
-        d[0][j] = j;
+    if b_chars.is_empty() {
+        return a_chars.len() as i64;
     }
-    
-    for i in 1..=a_chars.len() {
-        for j in 1..=b_chars.len() {
-            let cost = if a_chars[i-1] == b_chars[j-1] { 0 } else { 1 };
-            d[i][j] = std::cmp::min(
-                d[i-1][j] + 1,
-                std::cmp::min(d[i][j-1] + 1, d[i-1][j-1] + cost)
-            );
+
+    let mut prev_row: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut next_col = 0usize;
+
+    for (i, &ac) in a_chars.iter().enumerate() {
+        next_col = i + 1;
+        for (j, &bc) in b_chars.iter().enumerate() {
+            let cur_col = next_col;
+            let cost = usize::from(ac != bc);
+            next_col = (prev_row[j] + cost).min(cur_col + 1).min(prev_row[j + 1] + 1);
+            prev_row[j] = cur_col;
         }
+        prev_row[b_chars.len()] = next_col;
     }
-    
-    d[a_chars.len()][b_chars.len()] as i64
+
+    next_col as i64
 }
 
-pub fn Data_String_Extra_sorensenDiceCoefficient(a: String, b: String) -> f64 {
-    if a == b {
-        return 1.0;
-    }
-    
+pub fn sorensenDiceCoefficient(a: &str, b: &str) -> f64 {
     let a_chars: Vec<char> = a.chars().collect();
     let b_chars: Vec<char> = b.chars().collect();
-    
+
     if a_chars.len() < 2 || b_chars.len() < 2 {
         return 0.0;
     }
-    
-    let mut a_bigrams = std::collections::HashMap::new();
-    for i in 0..a_chars.len()-1 {
-        *a_bigrams.entry((a_chars[i], a_chars[i+1])).or_insert(0) += 1;
+    if a_chars == b_chars {
+        return 1.0;
     }
-    
-    let mut b_bigrams = std::collections::HashMap::new();
-    for i in 0..b_chars.len()-1 {
-        *b_bigrams.entry((b_chars[i], b_chars[i+1])).or_insert(0) += 1;
+
+    let mut bigrams: HashMap<(char, char), usize> = HashMap::with_capacity(a_chars.len() - 1);
+    for pair in a_chars.windows(2) {
+        *bigrams.entry((pair[0], pair[1])).or_insert(0) += 1;
     }
-    
-    let mut intersection = 0;
-    for (k, v) in a_bigrams {
-        if let Some(v2) = b_bigrams.get(&k) {
-            intersection += std::cmp::min(v, *v2);
+
+    let mut intersection = 0usize;
+    for pair in b_chars.windows(2) {
+        if let Some(count) = bigrams.get_mut(&(pair[0], pair[1])) {
+            if *count > 0 {
+                *count -= 1;
+                intersection += 1;
+            }
         }
     }
-    
-    (2.0 * intersection as f64) / ((a_chars.len() - 1 + b_chars.len() - 1) as f64)
+
+    (2.0 * intersection as f64) / ((a_chars.len() + b_chars.len() - 2) as f64)
 }
